@@ -68,6 +68,7 @@ uint16_t mincell_voltage_mV_last_trigger = 0xFFFF;  //last discharge mincell vol
 uint8_t minimum_cell_last_trigger = 0; // record which wass the cell with the miniumum voltage when last output was enabled
 uint32_t mincell_internal_resistence_last_charge_uOhms = 0;  //will be calculated from difference in voltage mincell between when trigger last pulled to charge start
 uint32_t mincell_internal_resistence_max = 0; //record highest recorded internal resistence
+uint8_t led_charge_indicator = 0; //to control the thee blue LEDs indicating charge state 0b111 = full charge, 0b100 = low charge
 uint16_t packdelta_end_of_charging_wait_mV = 0;
 uint16_t mincell_voltage_mV_last_trigger_eeprom = 0;
 uint16_t mincell_voltage_mV_last_trigger_recover_eeprom = 0;
@@ -79,8 +80,8 @@ int8_t cell_offset_voltage_4 = 0;
 int8_t cell_offset_voltage_5 = 0;
 int8_t cell_offset_voltage_6 = 0;
 
-    
 
+   
 
 typedef struct {
     uint16_t value;
@@ -110,13 +111,7 @@ uint32_t Read32BitUintVariableFromEEPROM(uint8_t starting_addr);
 void Write16BitUintVariableToEEPROM(uint8_t starting_addr, uint16_t variable_to_write);
 uint16_t Read16BitUintVariableFromEEPROM(uint8_t starting_addr);
 void ClearI2CBus(void);
-
-
-
-
-
-
-
+uint8_t CalculateChargeIndicator(void);
 
 
 
@@ -124,4 +119,3 @@ void ClearI2CBus(void);
 
 
 #endif	/* MAIN_H */
-

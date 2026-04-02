@@ -23,7 +23,7 @@
 // This would give 3 yellow (0b110 RGB) blinks, with 250ms ontime and 250ms off time
 // There would be a 750ms blank time before and 500ms blank time after the three blinks
 // There is a PWM fade slope of positive 32, so each blink will fade in at a rate of +32 to the PWM level per loop iteration
-void ledBlinkpattern (uint8_t num_blinks, uint8_t led_color_rgb,
+void ledBlinkpattern (uint8_t num_blinks, uint8_t led_color_rbbb,
                     uint16_t blink_on_time_ms, uint16_t blink_off_time_ms,
                     uint16_t starting_blank_time_ms, uint16_t ending_blank_time_ms){       
     uint16_t timer_ms = nonblocking_wait_counter.value*32;
@@ -43,10 +43,10 @@ void ledBlinkpattern (uint8_t num_blinks, uint8_t led_color_rgb,
     * 6          4000,      0
     * 7          5000,      0     //ending blank interval
      */
-    
+        
     //Initialize
     if (!nonblocking_wait_counter.enable){
-        Set_LED_RGB(0b000);     //Turn off LED
+        Set_LED_RBBB(0b0000);     //Turn off LED
         nonblocking_wait_counter.value = 0;
         nonblocking_wait_counter.enable = 1;
         max_steps = (2*num_blinks+2)-1;     //Subtract one so it is zero indexed
@@ -60,35 +60,35 @@ void ledBlinkpattern (uint8_t num_blinks, uint8_t led_color_rgb,
     if (step == 0 && timer_ms > next_step_time){                        //starting blank time
         step++;
         if (num_blinks != 0){   // Leave LED off if num_blinks is zero. Next step will be cycle complete.
-            Set_LED_RGB(led_color_rgb);     //Turn on LED
+            Set_LED_RBBB(led_color_rbbb);     //Turn on LED
         }
         next_step_time += blink_on_time_ms;
     }
     else if (step == max_steps-1 && timer_ms > next_step_time){         //ending blank time
         step++;
-        Set_LED_RGB(0b000);     //Turn off LED
+        Set_LED_RBBB(0b0000);     //Turn off LED
         next_step_time += ending_blank_time_ms;
     }
     else if (step == max_steps && timer_ms > next_step_time){           //cycle complete
-        Set_LED_RGB(0b000);     //Turn off LED
+        Set_LED_RBBB(0b0000);     //Turn off LED
         nonblocking_wait_counter.enable = 0;
         nonblocking_wait_counter.value = 0;
     }
     else if (step % 2 != 0 && timer_ms > next_step_time){        //Step number is odd
         step++;
-        Set_LED_RGB(0b000);     //Turn off LED
+        Set_LED_RBBB(0b0000);     //Turn off LED
         next_step_time += blink_off_time_ms;
     }
     else if (step % 2 == 0 && timer_ms > next_step_time){       //Step number is even
         step++;
-        Set_LED_RGB(led_color_rgb);     //Turn on LED
+        Set_LED_RBBB(led_color_rbbb);     //Turn on LED
         next_step_time += blink_on_time_ms;
     }
-        
+       
 }
 
 void resetLEDBlinkPattern (void){
-    Set_LED_RGB(0b000);     //Turn off LED
+    Set_LED_RBBB(0b0000);     //Turn off LED
     nonblocking_wait_counter.enable = false;
     nonblocking_wait_counter.value = 0;
     LED_code_cycle_counter.enable = false;
@@ -97,70 +97,43 @@ void resetLEDBlinkPattern (void){
 }
 // Accepts binary input 0b000. Bit 2 = Red Enable. Bit 1 = Green Enable. Bit 0 = Red Enable. R.G.B.
 // PWM_val sets PWM brightness level 0-1023
-void Set_LED_RGB(uint8_t RGB_en){  
-       
-    if (RGB_en & 0b001){
-        LATA = (LATA & 0b10111111); //Turns on blue LED
-    }
-    else{
-        LATA = (LATA | 0b01000000); //Turns off blue LED
-    }
-    
-    if (RGB_en & 0b010){
-        LATB = (LATB & 0b11110111); //Turns on green LED
-    }
-    else{
-        LATB = (LATB | 0b00001000); //Turns off green LED
-    }
-    
-    if (RGB_en & 0b100){
+void Set_LED_RBBB(uint8_t RBBB_en){  
+        
+    if (RBBB_en & 0b1000){
         LATA = (LATA & 0b01111111); //Turns on red LED
     }
     else{
         LATA = (LATA | 0b10000000); //Turns off red LED
+    }
+    
+    if (RBBB_en & 0b0001){
+        LATA = (LATA & 0b10111111); //Turns on blue LED 1
+    }
+    else{
+        LATA = (LATA | 0b01000000); //Turns off blue LED 1
+    }
+    
+    if (RBBB_en & 0b0010){
+        LATB = (LATB & 0b11111110); //Turns on blue LED 2
+    }
+    else{
+        LATB = (LATB | 0b00000001); //Turns off blue LED 2
+    }
+    
+    if (RBBB_en & 0b0100){
+        LATB = (LATB & 0b11110111); //Turns on blue LED 3
+    }
+    else{
+        LATB = (LATB | 0b00001000); //Turns off blue LED 3
     }
 }
 
 bool cellDeltaLEDIndicator (void){
     uint8_t num_yellow_blinks = (uint8_t) ( (packdelta_end_of_charging_wait_mV+25) / 50 );      //One blink per 50mV min-max cell delta. Adding 25 to do traditional rounding
     LED_code_cycle_counter.enable = true;
-    ledBlinkpattern (num_yellow_blinks, 0b110, 250, 250, 750, 500);
+    ledBlinkpattern (num_yellow_blinks, 0b1001, 250, 250, 750, 500);
     if (LED_code_cycle_counter.value > 1){
         resetLEDBlinkPattern();
-        return true;
-    }
-    else {
-        return false;
-    }
-}
-
-bool cellVoltageLEDIndicator (void){
-    static bool loaded_num_green_blinks = 0;
-    static uint8_t wait_count = 0;
-    static uint8_t num_green_blinks = 0;
-    
-    if (wait_count < 5){
-        wait_count++;
-        return false;   //Let three main loop iterations pass to give voltage measurements a chance to stabilize after a high current load which would cause lower than normal battery voltage readings.
-    }
-    else if (!loaded_num_green_blinks){
-        if (cellstats.mincell_mV >= MIN_DISCHARGE_CELL_VOLTAGE_mV){
-        num_green_blinks = (uint8_t) ( (cellstats.mincell_mV-MIN_DISCHARGE_CELL_VOLTAGE_mV) / ((MAX_CHARGE_CELL_VOLTAGE_mV-MIN_DISCHARGE_CELL_VOLTAGE_mV)/6) + 1);      //Sligthly altered if different charging min/max voltages are set. For standard case 3000mv/4200mV: Min cell < 3.2V = 1 blinks, mincell < 3.4 = 2 blink, min cell < 3.6V = 3 blinks, min cell < 3.8V = 4 blinks, min cell < 4V = 5 blinks, mincell < 4.2V = 6 blinks.
-        }
-        else{
-            num_green_blinks = 1;
-        }
-        loaded_num_green_blinks = 1;    //This reads and holds the number of blinks to be presented so the blink count won't change even if cell voltages do.
-    }
-    
-    
-    
-    LED_code_cycle_counter.enable = true;
-    ledBlinkpattern (num_green_blinks, 0b010, 250, 250, 500, 500);
-    if (LED_code_cycle_counter.value > 1){
-        resetLEDBlinkPattern();
-        wait_count = 0;
-        loaded_num_green_blinks = 0;
         return true;
     }
     else {
