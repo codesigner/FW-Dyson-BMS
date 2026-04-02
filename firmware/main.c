@@ -1,5 +1,5 @@
 /*
-* FW-Dyson-BMS	-	(unofficial) Firmware Upgrade for Dyson BMS - V6/V7 Vacuums
+* FU-Dyson-BMS	-	(unofficial) Firmware Upgrade for Dyson BMS - V6/V7 Vacuums
 * Copyright (C) 2022 tinfever
 * 
 * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version.
@@ -27,7 +27,21 @@ __EEPROM_DATA(0x54, 0x69, 0x6E, 0x66, 0x65, 0x76, 0x65, 0x72);              //"T
 __EEPROM_DATA(0x20, 0x46, 0x55, 0x2D, 0x44, 0x79, 0x73, 0x6F);              //" FU-Dyso"    EEPROM addresses 0x08 - 0x0F
 __EEPROM_DATA(0x6E, 0x2D, 0x42, 0x4D, 0x53, 0x20, 0x56, ASCII_FIRMWARE_VERSION);  //"n-BMS V{insert firmware version here}"     EEPROM addresses 0x10 - 0x17
 __EEPROM_DATA(0, EEPROM_START_OF_EVENT_LOGS_ADDR, 0, 0, 0, 0, 0, 0);                                     //Address of the next available space for recording error events       EEPROM addresses 0x17 - 0x1F
-//
+__EEPROM_DATA(0, 0, 0, 0, 0, 0, 0, 0);    // Space to store 32bit uOhm current internal resistence of min cell (0x20) and overall greatest current internal resistence of min cell (0x24), EEPROM addresses 0x20 - 0x27
+__EEPROM_DATA(0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0);    // Space to store 32bit, minimal mincell_voltage_mV_last_trigger (0x28) and minimal CellVoltages[minimum_cell_last_trigger] (0x2A) , EEPROM addresses 0x28 - 0x2F
+//                                    discharge current when overall maximal internal resistence was set (0x2C), thermistor temp max (0x2E) internal_ISL_temp max (0x2F))
+__EEPROM_DATA(0, 0, 0, 0, 0, 0, 0, 0); //(0x30 - 0x37), uint16_t packdelta_end_of_charging_wait_mV @ 0x30-0x31
+__EEPROM_DATA(0, 0, 0, 0, 0, 0, 0, 0); //(0x38 - 0x3F) Cell voltage to be saved on sleep: V1:0x38, V2:0x3A, V3:0x3C, V4:0x3E
+__EEPROM_DATA(0, 0, 0, 0, 0, 0, 0, 0); //(0x40 - 0x47) Cell voltage to be saved on sleep: V5:0x40, V6:0x42
+__EEPROM_DATA(0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0, 0); //(0x48 - 0x4F) Cell voltage offsets to be set by user: Voff1: 0x48, Voff2: 0x49, Voff3: 0x4A, Voff4: 0x4B, Voff5: 0x4C, Voff6: 0x4D, 
+
+void __interrupt() ISR_high() {
+    PORTB;  // Read prot b to update the interrupt flag in hidden reigster
+    NOP();  // if no daly is used neccessary before interrupt flag clear
+    __delay_ms(50); // falling edge slow when charger removed, may trigger 2x without delay. not neccessary if only used for wake up.
+    IOCBF = 0b00000000;  // clear interrupt Flag
+}
+
 
 void ClearI2CBus(){
     uint8_t initialState[] = {TRIS_SDA, TRIS_SCL, ANS_SDA, ANS_SCL, LAT_SDA, LAT_SCL, SSP1CON1bits.SSPEN}; //Backup initial pin setup state
@@ -90,13 +104,37 @@ uint16_t dischargeIsense_mA(void){
 
 detect_t checkDetect(void){
     uint16_t result = readADCmV(ADC_CHRG_TRIG_DETECT);
+    adc_chrg_trig_detect_voltage_history[4]=adc_chrg_trig_detect_voltage_history[3];
+    adc_chrg_trig_detect_voltage_history[3]=adc_chrg_trig_detect_voltage_history[2];
+    adc_chrg_trig_detect_voltage_history[2]=adc_chrg_trig_detect_voltage_history[1];
+    adc_chrg_trig_detect_voltage_history[1]=adc_chrg_trig_detect_voltage_history[0];
+    adc_chrg_trig_detect_voltage_history[0] = result;
+  
+    uint16_t min_adc_chrg_trig_detect_voltage = 65535;
+    uint16_t max_adc_chrg_trig_detect_voltage = 0;
+    
+    uint8_t i = 0;
+    while (i <= 4){
+        if(adc_chrg_trig_detect_voltage_history[i] < min_adc_chrg_trig_detect_voltage){
+            min_adc_chrg_trig_detect_voltage = adc_chrg_trig_detect_voltage_history[i];
+        }
+        if(adc_chrg_trig_detect_voltage_history[i] > max_adc_chrg_trig_detect_voltage){
+            max_adc_chrg_trig_detect_voltage = adc_chrg_trig_detect_voltage_history[i];
+        }
+        i++;
+    }
+        
     if (result > DETECT_CHARGER_THRESH_mV){
         return CHARGER;
     }
-    else if (result < DETECT_CHARGER_THRESH_mV && result > DETECT_TRIGGER_THRESH_mV){
+    else if (result < DETECT_CHARGER_THRESH_mV
+            && result > DETECT_TRIGGER_THRESH_mV
+            && ((max_adc_chrg_trig_detect_voltage - min_adc_chrg_trig_detect_voltage) < 8) || state == OUTPUT_EN){ //If dischargeFET is off, Volatage needs to be stable to trigger. IF discharge FET is on it is sufficient to be within the thresholds
+        pack_charge_wait_repeats_counter = 0;
         return TRIGGER;
     }
     else{
+        pack_charge_wait_repeats_counter = 0;
         return NONE;
     }
 }
@@ -151,32 +189,79 @@ void init(void){
     modelnum = checkModelNum();    
     
     //Load 32-bit total runtime counter from EEPROM
-    total_runtime_counter.value = (uint32_t) DATAEE_ReadByte(EEPROM_RUNTIME_TOTAL_STARTING_ADDR) << 24;
-    total_runtime_counter.value |= (uint32_t) DATAEE_ReadByte(EEPROM_RUNTIME_TOTAL_STARTING_ADDR+1) << 16;
-    total_runtime_counter.value |= (uint32_t) DATAEE_ReadByte(EEPROM_RUNTIME_TOTAL_STARTING_ADDR+2) << 8;
-    total_runtime_counter.value |= (uint32_t) DATAEE_ReadByte(EEPROM_RUNTIME_TOTAL_STARTING_ADDR+3);
-    
-    
+    total_runtime_counter.value = Read32BitUintVariableFromEEPROM(EEPROM_RUNTIME_TOTAL_STARTING_ADDR);  
+    mincell_internal_resistence_last_charge_uOhms = Read32BitUintVariableFromEEPROM(0x20);
+    packdelta_end_of_charging_wait_mV = Read16BitUintVariableFromEEPROM(0x30);
+    mincell_internal_resistence_max = Read32BitUintVariableFromEEPROM(0x24);
+    thermistor_temp_max = DATAEE_ReadByte(0x2E);
+    isl_int_temp_max = (uint16_t) DATAEE_ReadByte(0x2F);
+    cell_offset_voltage_1 = (int8_t) DATAEE_ReadByte(0x48);
+    cell_offset_voltage_2 = (int8_t) DATAEE_ReadByte(0x49);
+    cell_offset_voltage_3 = (int8_t) DATAEE_ReadByte(0x4A);
+    cell_offset_voltage_4 = (int8_t) DATAEE_ReadByte(0x4B);
+    cell_offset_voltage_5 = (int8_t) DATAEE_ReadByte(0x4C);
+    cell_offset_voltage_6 = (int8_t) DATAEE_ReadByte(0x4D);
     //INIT END
     
     state = IDLE;
 }
 
-void sleep(void){
+void sleep_ISL_or_PIC(void){
 #ifdef __DEBUG_DONT_SLEEP
     state = IDLE;
     return;
 #endif
     
-    ISL_SetSpecificBits(ISL.SLEEP, 1);
-    __delay_us(50);
-    ISL_SetSpecificBits(ISL.SLEEP, 0);
-    __delay_us(50);
-    ISL_SetSpecificBits(ISL.SLEEP, 1);
-     __delay_ms(250);
-     ClearI2CBus(); //If the ISL didn't actually sleep when we just told it to, something is seriously wrong. The best we can do is to try to reset the ISL.
-     ISL_Init();    //This includes a POR reset of the ISL
-
+    ISL_Write_Register(FETControl, 0b00000000);     //Make sure all FETs are disabled
+ 
+    if (detect == CHARGER){
+        state = CHARGING;    // in case PIC somehow did not go to sleep
+        ANSELB = 0b11010110; // Set RB5 to digital input to allow WAKEUP from removing the charger
+        INTCON = 0b10001000; //Set bit 7 and bit 3 to enable global interrupts and enable interrupts on change
+        IOCBP =  0b00100000;  //PIN RB5 IOC for rising edge, just in case
+        IOCBN =  0b00100000;  //PIN RB5 IOC for falling edge 
+        SLEEP();            // Put PIC to sleep, ISL stays awaye to avoid uneven current draw from cells. Expect approx. 1,2mA even power draw in this state
+        NOP(); // PIC will be woken up by possibly empty interrupt routine and then excecution will continue from here
+        ANSELB = 0b11110110; // Clear RB5 for analog input for regular operation as initialised
+        INTCON = 0b00000000;  //Clear bit 7 and bit 3 to disable global interrupts and enable interrupts on change
+        IOCBP = 0b00000000;  //PIN RB5 IOC off for rising edge
+        IOCBN = 0b00000000;  //PIN RB5 IOC off for falling edge
+    }
+    else {
+        //going to fully sleep. ISL will turn of PIC by cutting power. write some EEPROM Data first:
+        Write32BitUintVariableToEEPROM(0x20, mincell_internal_resistence_last_charge_uOhms);
+        if (mincell_internal_resistence_max > Read32BitUintVariableFromEEPROM(0x24)){
+            Write32BitUintVariableToEEPROM(0x24, mincell_internal_resistence_max);
+            Write16BitUintVariableToEEPROM(0x28, mincell_voltage_mV_last_trigger_eeprom);
+            Write16BitUintVariableToEEPROM(0x2A, mincell_voltage_mV_last_trigger_recover_eeprom);
+            Write16BitUintVariableToEEPROM(0x2C, discharge_current_mA_last_trigger_eeprom);
+        }
+        if (thermistor_temp_max > DATAEE_ReadByte(0x2E)){
+            DATAEE_WriteByte(0x2E, thermistor_temp_max);
+        }
+        if ((uint8_t) isl_int_temp_max > DATAEE_ReadByte(0x2F)){
+            DATAEE_WriteByte(0x2F, (uint8_t) isl_int_temp_max);
+        }
+        Write16BitUintVariableToEEPROM(0x30, packdelta_end_of_charging_wait_mV);
+        
+        //Write current cell voltages (including applied offsets) to be compared with multimeter readings
+        Write16BitUintVariableToEEPROM(0x38, CellVoltages[1]);
+        Write16BitUintVariableToEEPROM(0x3A, CellVoltages[2]);
+        Write16BitUintVariableToEEPROM(0x3C, CellVoltages[3]);
+        Write16BitUintVariableToEEPROM(0x3E, CellVoltages[4]);
+        Write16BitUintVariableToEEPROM(0x40, CellVoltages[5]);
+        Write16BitUintVariableToEEPROM(0x42, CellVoltages[6]);
+        
+        //Write latest runtime counter value to EEPROM
+        Write32BitUintVariableToEEPROM(EEPROM_RUNTIME_TOTAL_STARTING_ADDR, total_runtime_counter.value);
+        
+        state = IDLE;    // in case ISL does somehow not go to sleep
+        ISL_SetSpecificBits(ISL.SLEEP, 1);   // only one sleep command to ISL is necessary because we do not let the ISL sleep while on charger. It is stated in the data sheet that ISL will only go to sleep in another changer of sleep bit if WKUP is pulled high. We don´t need this anymore
+        __delay_ms(250);                    // ISL will kill PIC when it goes to sleep because it shuts down VCC. PIC will wakeup together with ISL in reset state. ISL wakes up when charger is connected or Trigger is pulled/released.
+        ClearI2CBus(); //If the ISL didn't actually sleep when we just told it to, something is seriously wrong. The best we can do is to try to reset the ISL.
+        ISL_Init();    //This includes a POR reset of the ISL
+        //this should leave the current draw at 2,5µA on cell 1 and 0,2µA on the other cells
+    }
 }
 
 void idle(void){
@@ -235,10 +320,10 @@ void idle(void){
                 charge_complete_flag = true;
             }
     else if (detect == CHARGER && charge_complete_flag){    //Pack on charger and charge is complete = Green LED
-        Set_LED_RGB(0b010, 1023); //LED Green
+        Set_LED_RGB(0b010); //LED Green
     }
     else if (detect == CHARGER && ISL_GetSpecificBits_cached(ISL.WKUP_STATUS)) {                           //Pack on charger but charge isn't complete and we aren't in a charging or error state = Yellow LED, undefined state
-        Set_LED_RGB(0b110, 1023); //LED Yellow
+        Set_LED_RGB(0b110); //LED Yellow
     }
     else if (detect == NONE){                               
         if (CheckStateInDetectHistory(CHARGER)){                                //Show cell delta code when charger removed after complete charge
@@ -249,30 +334,39 @@ void idle(void){
             || !previous_detect_was_charger    
         ){       //If the Charger -> None transition was detected, keep checking/running the cellDeltaLEDIndicator function until it is complete. 
             previous_detect_was_charger = false;                            //Then remove flag
-            Set_LED_RGB(0b010, 1023); //LED Green
+            Set_LED_RGB(0b010); //LED Green
             show_cell_delta_LEDs = 1; //Set this just in case
         }
     }
     else if (detect == TRIGGER && ISL_GetSpecificBits_cached(ISL.WKUP_STATUS) && !full_discharge_flag){    //trigger is pulled but we didn't enable output, and it isn't because there was an error or the pack is fully discharged = Yellow LED
             //There is a delay inside ISL IC between when detect == TRIGGER and when WKUP == 1. adding && WKUP_STATUS make sure both are in the same state to avoid brief yellow LED flash.
-        Set_LED_RGB(0b110, 1023); //LED Yellow    
+        Set_LED_RGB(0b110); //LED Yellow    
     }
     
     //There is no handling for WKUP_STATUS and DETECT to be in different states. If WKUP_STATUS == 0 (don't wakeup) but DETECT == TRIGGER, God help us all.
     
     //If the charger is connected, we are in a fully charged idle state, the user holds down the trigger, and then disconnects the charger while holding the trigger, the cell balance LED indicator is not shown. Not worth it to implement.
     
-    if (charge_complete_flag == true && cellstats.maxcell_mV < PACK_CHARGE_NOT_COMPLETE_THRESH_mV){      //If the max cell voltage is below 4100mV and the pack is marked as fully charged, unmark it as charged.
+    if (charge_complete_flag == true && cellstats.maxcell_mV < PACK_CHARGE_NOT_COMPLETE_THRESH_mV && detect != CHARGER){      //If the max cell voltage is below 4100mV and the pack is marked as fully charged, unmark it as charged (only if not still on charger; to prevent infinite charge loop).
         charge_complete_flag = false;
-        show_cell_delta_LEDs = 0;
-    }
-    
-    if (detect != CHARGER){                  //Also, if removed from charger, clear charge complete flag.
-        charge_complete_flag = false;
+        show_cell_delta_LEDs = 1;
     }
     
     if (full_discharge_flag == false && !minCellOK() && detect != CHARGER){         //If min cell voltage is too low and we aren't on the charger, set full_discharge_flag so we can reference it for LED codes.
         full_discharge_flag = true;
+    }
+    
+    if (sleep_timeout_counter.value >= 32 && sleep_timeout_counter.enable == true){ //to use cell recovery of 1000ms for internal resistence calculation
+        if (mincell_voltage_mV_last_trigger < CellVoltages[minimum_cell_last_trigger] && discharge_current_mA_last_trigger >= 4000 && onetime_runtime_counter.value > 156){ // to avoid negative overflow and at least5 seconds of 5A of discharge current recorded
+            mincell_internal_resistence_last_charge_uOhms = 1000000 * (CellVoltages[minimum_cell_last_trigger] - mincell_voltage_mV_last_trigger) / discharge_current_mA_last_trigger; // estimate internal resistence of the lowest cell
+            if (mincell_internal_resistence_last_charge_uOhms > mincell_internal_resistence_max){
+                mincell_internal_resistence_max = mincell_internal_resistence_last_charge_uOhms;
+                mincell_voltage_mV_last_trigger_eeprom = mincell_voltage_mV_last_trigger;
+                mincell_voltage_mV_last_trigger_recover_eeprom = CellVoltages[minimum_cell_last_trigger];
+                discharge_current_mA_last_trigger_eeprom = discharge_current_mA_last_trigger;
+            }
+			mincell_voltage_mV_last_trigger = 0xFFFF; //to only do it once 
+        }
     }
     
     if (sleep_timeout_counter.value >  IDLE_SLEEP_TIMEOUT && sleep_timeout_counter.enable == true){    //938*32ms = 30.016s //If we are in IDLE state for 30 seconds and not on the charger, go to sleep. We will stay awake on the charger since we have power to spare and can then make sure battery voltages don't drop over time.
@@ -280,7 +374,6 @@ void idle(void){
         sleep_timeout_counter.value = 0;
         state = SLEEP;
     }
-    
 
     //Clean up before going to different state
     if (state != IDLE) {
@@ -293,19 +386,33 @@ void idle(void){
 }
 
 void charging(void){
+    
+    mincell_voltage_mV_last_trigger = 0xFFFF; //to avoid wrong calculation of internal resistence (in case not going from discharge to void directly)
+    
+    if (cellstats.mincell_mV < CRITICAL_MIN_CELL_VOLTAGE_mV){ // No Error handling implemented. Will result in 20 times blink pattern. Will need to disassamble pack and check the cells manually
+        state = ERROR;
+        return;
+    }
+    if (cellstats.mincell_mV < MIN_DISCHARGE_CELL_VOLTAGE_mV){ // enable slow charging, max 10 seconds at a time, then charge wait.
+        enable_slow_charge = 1;
+    }
+    if (!ISL_GetSpecificBits_cached(ISL.ENABLE_CHARGE_FET) && cellstats.mincell_mV >= MIN_DISCHARGE_CELL_VOLTAGE_mV){
+        enable_slow_charge = 0;
+    }
+    
     if (!ISL_GetSpecificBits_cached(ISL.ENABLE_CHARGE_FET)     //if we aren't already charging
         && detect == CHARGER
         && maxCellOK()
         && ISL_GetSpecificBits_cached(ISL.WKUP_STATUS)
         && safetyChecks()
         && chargeTempCheck()
-        ){
-            charge_duration_counter.value = 0;
-            charge_duration_counter.enable = true;          //Start charge timer
-            ISL_SetSpecificBits(ISL.ENABLE_CHARGE_FET, 1);  //Enable Charging
-            full_discharge_flag = false;                    //Clear full discharge flag once we start charging
-            resetLEDBlinkPattern();
-            Set_LED_RGB(0b001, 1023); //Blue LED
+        ){      
+        charge_duration_counter.value = 0;
+        charge_duration_counter.enable = true;          //Start charge timer
+        ISL_SetSpecificBits(ISL.ENABLE_CHARGE_FET, 1);  //Enable Charging
+        full_discharge_flag = false;                    //Clear full discharge flag once we start charging
+        resetLEDBlinkPattern();
+        Set_LED_RGB(0b001); //Blue LED
     }
     else if (ISL_GetSpecificBits_cached(ISL.ENABLE_CHARGE_FET)     //same as above but we are already charging and all conditions are good
         && detect == CHARGER
@@ -313,18 +420,25 @@ void charging(void){
         && ISL_GetSpecificBits_cached(ISL.WKUP_STATUS)
         && safetyChecks()
         && chargeTempCheck()
+        && (enable_slow_charge == 0 || charge_duration_counter.value < CHARGE_COMPELTE_TIMEOUT)  // allow 10 seconds of charging if slow charging is activated
             ){
         //do nothing
     }
-    else if (!maxCellOK()){         //Target voltage reached
+    else if (!maxCellOK() //Target voltage reached
+            || (enable_slow_charge == 1 && charge_duration_counter.value >= CHARGE_COMPELTE_TIMEOUT)){    // Or slow charge and 10 seconds of charge reached     
         ISL_SetSpecificBits(ISL.ENABLE_CHARGE_FET, 0); //Disable Charging
         charge_duration_counter.enable = false;         //Stop charge timer
-        if (charge_duration_counter.value < CHARGE_COMPELTE_TIMEOUT){   //313 * 32ms = 10.016s, if it took less than 10 seconds for max cell voltage to be > 4.20v, mark charge complete
+        if (charge_duration_counter.value < CHARGE_COMPELTE_TIMEOUT                             //313 * 32ms = 10.016s, if it took less than 10 seconds for max cell voltage to be > 4.20v, mark charge complete
+            || pack_charge_wait_repeats_counter >= PACK_CHARGE_MAX_NUM_OF_CHARGE_WAIT_REPEATS){  // too many charge wait repetations
             charge_complete_flag = true;
             state = IDLE;
         }
+        else if (enable_slow_charge == 1){
+            state = CHARGING_WAIT;
+        }
         else{       //Go to charge wait state and wait 70 seconds before starting next charge cycle
             state = CHARGING_WAIT;
+            pack_charge_wait_repeats_counter++;
         }
     }
     else if (!safetyChecks() || !chargeTempCheck()){     //There was an error
@@ -336,8 +450,6 @@ void charging(void){
         ISL_SetSpecificBits(ISL.ENABLE_CHARGE_FET, 0); //Disable Charging
         charge_duration_counter.enable = false;         //Stop charge timer
         state = IDLE;
-        
-        
     }
     //Clean up before state change
     if (state != CHARGING){
@@ -348,7 +460,7 @@ void charging(void){
 
 void chargingWait(void){
     if (detect == CHARGER){                     //Don't set the LED like this if the charger isn't connected because it will interfere with the cellDeltaLEDIndicator
-        Set_LED_RGB(0b111, 1023); //White LED
+        Set_LED_RGB(0b111); //White LED
     }
     
     if (!charge_wait_counter.enable){   //if counter isn't enabled, clear and enable it.
@@ -357,6 +469,7 @@ void chargingWait(void){
     }
     else if (charge_wait_counter.value >= CHARGE_WAIT_TIMEOUT){         //2188 * 32ms = 70.016 seconds
         charge_wait_counter.enable = false;
+        packdelta_end_of_charging_wait_mV = cellstats.packdelta_mV; // for delta cell indication next time battery is put on charger
         state = CHARGING;
     }
     
@@ -380,7 +493,8 @@ void outputEN(void){
     static uint8_t startup_led_step = 0;
     static bool runonce = 0;
     static bool need_to_clear_LEDs_for_cell_voltage_indicator = 1;
-
+        
+        charge_complete_flag = false;
         if (!ISL_GetSpecificBits_cached(ISL.ENABLE_DISCHARGE_FET)  //If discharge isn't already enabled
             && detect == TRIGGER                       //Trigger is pulled
             && ISL_GetSpecificBits_cached(ISL.WKUP_STATUS) //Make sure WKUP = 1 meaning charger connected or trigger pressed   
@@ -393,6 +507,8 @@ void outputEN(void){
                 need_to_clear_LEDs_for_cell_voltage_indicator = 1;  //Make sure the LED blink pattern state is reset when trigger is released so we get clean blink pattern
                 runonce = 0;
                 total_runtime_counter.enable = true;
+                onetime_runtime_counter.enable = true;
+                onetime_runtime_counter.value = 0;
                 LED_code_cycle_counter.value = 0;
                 
         }
@@ -402,13 +518,19 @@ void outputEN(void){
             && minCellOK()
             && safetyChecks()
                 ){
+                if (onetime_runtime_counter.value > 156 && discharge_current_mA >= 4000){ //output must run at least 5 seconds, same discharge current requirement as in idle for calculation
+                    discharge_current_mA_last_trigger = discharge_current_mA; //record last discharge current when trigger was pulled
+                    mincell_voltage_mV_last_trigger = cellstats.mincell_mV;   //record last min cell voltage before cell recovery
+                    minimum_cell_last_trigger = cellstats.mincellnum;        //record which was the cell with minimum voltage
+                }
+                
                 //Fancy start up LEDs
                 need_to_clear_LEDs_for_cell_voltage_indicator = 1;
                 runonce = 0;
                 switch(startup_led_step){
                     case 0:
                         LED_code_cycle_counter.enable = true;
-                        ledBlinkpattern (1, 0b100, 1000, 0, 0, 0, 32);
+                        ledBlinkpattern (1, 0b100, 333, 0, 0, 0);
                         if (LED_code_cycle_counter.value > 1){
                             startup_led_step++;
                             resetLEDBlinkPattern();
@@ -417,7 +539,7 @@ void outputEN(void){
 
                     case 1:
                         LED_code_cycle_counter.enable = true;
-                        ledBlinkpattern (1, 0b010, 1000, 0, 0, 0, 32);
+                        ledBlinkpattern (1, 0b110, 333, 0, 0, 0);
                         if (LED_code_cycle_counter.value > 1){
                             startup_led_step++;
                             resetLEDBlinkPattern();
@@ -426,7 +548,7 @@ void outputEN(void){
 
                     case 2: 
                         LED_code_cycle_counter.enable = true;
-                        ledBlinkpattern (1, 0b001, 1000, 0, 0, 0, 32);
+                        ledBlinkpattern (1, 0b010, 333, 0, 0, 0);
                         if (LED_code_cycle_counter.value > 1){
                             startup_led_step++;
                             nonblocking_wait_counter.enable = false;        //Same as resetLEDBlinkPattern but without turning off the LED
@@ -437,9 +559,9 @@ void outputEN(void){
                         break;
 
                         default:
-                            Set_LED_RGB(0b001, 1023);       //Set LED to blue after fancy startup LEDs
+                            Set_LED_RGB(0b001);       //Set LED to blue after fancy startup LEDs
                             break;
-            }
+                } 
         }
         else if (!minCellOK()){                                 //If we hit the min cell voltage cut off, prevent discharging battery further until it is put on charger
             full_discharge_flag = true;
@@ -461,7 +583,7 @@ void outputEN(void){
             } 
             
             uint8_t num_blinks = FIRMWARE_VERSION;
-            ledBlinkpattern (num_blinks, 0b111, 500, 500, 1000, 1000, 0);
+            ledBlinkpattern (num_blinks, 0b111, 500, 500, 1000, 1000);
             if (LED_code_cycle_counter.value > 1){       //One LED cycle completed
                 state = IDLE;
             }
@@ -481,26 +603,24 @@ void outputEN(void){
     //State change cleanup
     if (state != OUTPUT_EN){
         total_runtime_counter.enable = false;
-        
-        //Write latest runtime counter value to EEPROM
-        WriteTotalRuntimeCounterToEEPROM(EEPROM_RUNTIME_TOTAL_STARTING_ADDR);
-        
-        
+        onetime_runtime_counter.enable = false;
         startup_led_step = 0;
         runonce = 0;
         need_to_clear_LEDs_for_cell_voltage_indicator = 1;
         resetLEDBlinkPattern();
-    }
-    
+    }   
 }
 
 void error(void){
     ISL_Write_Register(FETControl, 0b00000000);     //Make sure all FETs are disabled
     
+    mincell_voltage_mV_last_trigger = 0xFFFF; //to avoid wrong calculation of internal resistence (in case not going from discharge to void directly)
+    
     if (total_runtime_counter.enable == true){  // In case normal Output enable clean up was bypassed due to brown out or I2C error
         total_runtime_counter.enable = false;
+        onetime_runtime_counter.enable = false;
         //Write latest runtime counter value to EEPROM
-        WriteTotalRuntimeCounterToEEPROM(EEPROM_RUNTIME_TOTAL_STARTING_ADDR);
+        Write32BitUintVariableToEEPROM(EEPROM_RUNTIME_TOTAL_STARTING_ADDR, total_runtime_counter.value);
     }
     
     static bool EEPROM_Event_Logged = false;
@@ -546,7 +666,7 @@ void error(void){
         //Write data to EEPROM
         DATAEE_WriteByte(starting_write_addr, data_byte_1);
         DATAEE_WriteByte(starting_write_addr+1, data_byte_2);
-        WriteTotalRuntimeCounterToEEPROM(starting_write_addr+2);
+        Write32BitUintVariableToEEPROM(starting_write_addr+2, total_runtime_counter.value);
         
         uint8_t future_starting_write_addr = EEPROM_START_OF_EVENT_LOGS_ADDR;           //Default to the starting address of 0x20
         if (     !( ((uint16_t) starting_write_addr + byte_size_of_event_log + byte_size_of_event_log - 1) > 255 )     ){        //Make sure that there is enough room left after we write our 6 bytes. Subtract one because we are checking if the ending of the next event would be out of bounds.
@@ -607,10 +727,10 @@ void error(void){
             
             
             if (past_error_reason.ISL_BROWN_OUT){
-                ledBlinkpattern(16, 0b100, 500, 500, 1000, 1000, 0);    //ISL brown out
+                ledBlinkpattern(16, 0b100, 500, 500, 1000, 1000);    //ISL brown out
             }
             else{
-                ledBlinkpattern(15, 0b100, 500, 500, 1000, 1000, 0);    //critical i2c error
+                ledBlinkpattern(15, 0b100, 500, 500, 1000, 1000);    //critical i2c error
             }
             
             if (TMR4_HasOverflowOccured()){         //Every 32ms //Since we aren't going in to main loop again, we still have to service this counter for the LED code to work
@@ -679,19 +799,19 @@ void error(void){
         LED_code_cycle_counter.enable = false;
     }
 
-    if (past_error_reason.ISL_INT_OVERTEMP_FLAG) ledBlinkpattern (4, 0b100, 500, 500, 1000, 1000, 0);
-    else if (past_error_reason.ISL_EXT_OVERTEMP_FLAG) ledBlinkpattern (5, 0b100, 500, 500, 1000, 1000, 0);
-    else if (past_error_reason.ISL_INT_OVERTEMP_PICREAD) ledBlinkpattern (6, 0b100, 500, 500, 1000, 1000, 0);
-    else if (past_error_reason.THERMISTOR_OVERTEMP_PICREAD) ledBlinkpattern (7, 0b100, 500, 500, 1000, 1000, 0);
-    else if (past_error_reason.CHARGE_OC_FLAG) ledBlinkpattern (8, 0b100, 500, 500, 1000, 1000, 0);
-    else if (past_error_reason.DISCHARGE_OC_FLAG) ledBlinkpattern (9, 0b100, 500, 500, 1000, 1000, 0);
-    else if (past_error_reason.DISCHARGE_SC_FLAG) ledBlinkpattern (10, 0b100, 500, 500, 1000, 1000, 0);
-    else if (past_error_reason.DISCHARGE_OC_SHUNT_PICREAD) ledBlinkpattern (11, 0b100, 500, 500, 1000, 1000, 0);
-    else if (past_error_reason.CHARGE_ISL_INT_OVERTEMP_PICREAD) ledBlinkpattern (12, 0b100, 500, 500, 1000, 1000, 0);
-    else if (past_error_reason.CHARGE_THERMISTOR_OVERTEMP_PICREAD) ledBlinkpattern (13, 0b100, 500, 500, 1000, 1000, 0);
-    else if (past_error_reason.UNDERTEMP_FLAG) ledBlinkpattern (14, 0b100, 500, 500, 1000, 1000, 0);
-    else if (full_discharge_trigger_error) ledBlinkpattern (3, 0b001, 300, 300, 750, 750, 0);       //trigger is pulled but battery is low
-    else ledBlinkpattern (20, 0b100, 500, 500, 1000, 1000, 0);                                                                  //Unidentified Error
+    if (past_error_reason.ISL_INT_OVERTEMP_FLAG) ledBlinkpattern (4, 0b100, 500, 500, 1000, 1000);
+    else if (past_error_reason.ISL_EXT_OVERTEMP_FLAG) ledBlinkpattern (5, 0b100, 500, 500, 1000, 1000);
+    else if (past_error_reason.ISL_INT_OVERTEMP_PICREAD) ledBlinkpattern (6, 0b100, 500, 500, 1000, 1000);
+    else if (past_error_reason.THERMISTOR_OVERTEMP_PICREAD) ledBlinkpattern (7, 0b100, 500, 500, 1000, 1000);
+    else if (past_error_reason.CHARGE_OC_FLAG) ledBlinkpattern (8, 0b100, 500, 500, 1000, 1000);
+    else if (past_error_reason.DISCHARGE_OC_FLAG) ledBlinkpattern (9, 0b100, 500, 500, 1000, 1000);
+    else if (past_error_reason.DISCHARGE_SC_FLAG) ledBlinkpattern (10, 0b100, 500, 500, 1000, 1000);
+    else if (past_error_reason.DISCHARGE_OC_SHUNT_PICREAD) ledBlinkpattern (11, 0b100, 500, 500, 1000, 1000);
+    else if (past_error_reason.CHARGE_ISL_INT_OVERTEMP_PICREAD) ledBlinkpattern (12, 0b100, 500, 500, 1000, 1000);
+    else if (past_error_reason.CHARGE_THERMISTOR_OVERTEMP_PICREAD) ledBlinkpattern (13, 0b100, 500, 500, 1000, 1000);
+    else if (past_error_reason.UNDERTEMP_FLAG) ledBlinkpattern (14, 0b100, 500, 500, 1000, 1000);
+    else if (full_discharge_trigger_error) ledBlinkpattern (3, 0b001, 300, 300, 750, 750);       //trigger is pulled but battery is low
+    else ledBlinkpattern (20, 0b100, 500, 500, 1000, 1000);                                                                  //Unidentified Error
     
     
     
@@ -738,11 +858,32 @@ bool CheckStateInDetectHistory(detect_t detect_val){
     return false;
 }
 
-void WriteTotalRuntimeCounterToEEPROM(uint8_t starting_addr){       //Make sure there are four bytes available with the provided starting address
-    DATAEE_WriteByte(starting_addr, (uint8_t) ((total_runtime_counter.value & 0xFF000000) >> 24)     );
-    DATAEE_WriteByte(starting_addr+1, (uint8_t) ((total_runtime_counter.value & 0xFF0000) >> 16) );
-    DATAEE_WriteByte(starting_addr+2, (uint8_t) ((total_runtime_counter.value & 0xFF00) >> 8)    );
-    DATAEE_WriteByte(starting_addr+3, (uint8_t) (total_runtime_counter.value & 0xFF)   );
+void Write32BitUintVariableToEEPROM(uint8_t starting_addr, uint32_t variable_to_write){       //Make sure there are four bytes available with the provided starting address
+    DATAEE_WriteByte(starting_addr, (uint8_t) ((variable_to_write & 0xFF000000) >> 24)     );
+    DATAEE_WriteByte(starting_addr+1, (uint8_t) ((variable_to_write & 0xFF0000) >> 16) );
+    DATAEE_WriteByte(starting_addr+2, (uint8_t) ((variable_to_write & 0xFF00) >> 8)    );
+    DATAEE_WriteByte(starting_addr+3, (uint8_t) (variable_to_write & 0xFF)   );
+}
+
+void Write16BitUintVariableToEEPROM(uint8_t starting_addr, uint16_t variable_to_write){       //Make sure there are four bytes available with the provided starting address
+    DATAEE_WriteByte(starting_addr, (uint8_t) ((variable_to_write & 0xFF00) >> 8)    );
+    DATAEE_WriteByte(starting_addr+1, (uint8_t) (variable_to_write & 0xFF)   );
+}
+
+uint32_t Read32BitUintVariableFromEEPROM(uint8_t starting_addr){     
+    uint32_t variable_to_read = 0;
+    variable_to_read = (uint32_t) DATAEE_ReadByte(starting_addr) << 24;
+    variable_to_read |= (uint32_t) DATAEE_ReadByte(starting_addr+1) << 16;
+    variable_to_read |= (uint32_t) DATAEE_ReadByte(starting_addr+2) << 8;
+    variable_to_read |= (uint32_t) DATAEE_ReadByte(starting_addr+3);
+	return variable_to_read;
+}
+
+uint16_t Read16BitUintVariableFromEEPROM(uint8_t starting_addr){     
+    uint16_t variable_to_read = 0;
+    variable_to_read |= (uint16_t) DATAEE_ReadByte(starting_addr) << 8;
+    variable_to_read |= (uint16_t) DATAEE_ReadByte(starting_addr+1);
+	return variable_to_read;
 }
 
 void main(void)
@@ -766,7 +907,13 @@ void main(void)
         RecordDetectHistory();
         detect = checkDetect();
         isl_int_temp = ISL_GetInternalTemp();
+        if (isl_int_temp > isl_int_temp_max) {
+            isl_int_temp_max = isl_int_temp;
+        }
         thermistor_temp = getThermistorTemp(modelnum);
+        if (thermistor_temp > thermistor_temp_max) {
+            thermistor_temp_max = thermistor_temp;
+        }
         
         //For testing - Allows reading of actual values from these sensors when defined in config.h.
         //Overwrites the real value with 25 which will always be an acceptable temperature so that limit is effectively disabled.
@@ -805,14 +952,13 @@ void main(void)
         }
         
         
-        
         switch(state){
             case INIT:
                 init();
                 break;
                 
             case SLEEP:
-                sleep();
+                sleep_ISL_or_PIC();
                 break;
             
             case IDLE:
@@ -865,7 +1011,9 @@ void main(void)
             if (total_runtime_counter.enable){
                 total_runtime_counter.value++;
             }
-            
+            if (onetime_runtime_counter.enable){
+                onetime_runtime_counter.value++;
+            }
             
         
         

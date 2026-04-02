@@ -1,5 +1,5 @@
 /*
-* FW-Dyson-BMS	-	(unofficial) Firmware Upgrade for Dyson BMS - V6/V7 Vacuums
+* FU-Dyson-BMS	-	(unofficial) Firmware Upgrade for Dyson BMS - V6/V7 Vacuums
 * Copyright (C) 2022 tinfever
 * 
 * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version.
@@ -42,6 +42,11 @@ detect_t detect = 0;
 
 uint8_t detect_history = 0; //Bits 0-1 = position 0; Bits 2-3 = position 1; Bits 4-5 = position 2; Bits 6-7 = position 3
 
+uint16_t adc_chrg_trig_detect_voltage_history[5];
+
+uint8_t pack_charge_wait_repeats_counter = 0; // Counter for WaitCharge -> Charge repetations
+
+uint8_t enable_slow_charge = 0; // for slow charging if mincell voltage below 3000mV but no Error 
 
 typedef enum {
     SV09 = 0,
@@ -51,12 +56,28 @@ typedef enum {
 modelnum_t modelnum;
 
 int16_t isl_int_temp;
+int16_t isl_int_temp_max = 0;
 uint8_t thermistor_temp;
+uint8_t thermistor_temp_max = 0;
 bool charge_complete_flag = false;
 bool full_discharge_flag = false;
 uint16_t discharge_current_mA = 0;
+uint16_t discharge_current_mA_last_trigger = 0;  //last discharge current while on trigger to calculate internal resistance
+uint16_t discharge_current_mA_last_trigger_eeprom = 0; //record for eeprom discharge current for highest internal resistence
+uint16_t mincell_voltage_mV_last_trigger = 0xFFFF;  //last discharge mincell voltage while on trigger to calculate internal resistance
+uint8_t minimum_cell_last_trigger = 0; // record which wass the cell with the miniumum voltage when last output was enabled
+uint32_t mincell_internal_resistence_last_charge_uOhms = 0;  //will be calculated from difference in voltage mincell between when trigger last pulled to charge start
+uint32_t mincell_internal_resistence_max = 0; //record highest recorded internal resistence
+uint16_t packdelta_end_of_charging_wait_mV = 0;
+uint16_t mincell_voltage_mV_last_trigger_eeprom = 0;
+uint16_t mincell_voltage_mV_last_trigger_recover_eeprom = 0;
 uint8_t I2C_error_counter = 0;
-
+int8_t cell_offset_voltage_1 = 0;
+int8_t cell_offset_voltage_2 = 0;
+int8_t cell_offset_voltage_3 = 0;
+int8_t cell_offset_voltage_4 = 0;
+int8_t cell_offset_voltage_5 = 0;
+int8_t cell_offset_voltage_6 = 0;
 
     
 
@@ -78,12 +99,16 @@ counter_t error_timeout_wait_counter = {0,0};
 big_counter_t charge_duration_counter = {0,0};
 counter_t LED_code_cycle_counter = {0,0};
 big_counter_t total_runtime_counter = {0,0};
+big_counter_t onetime_runtime_counter = {0,0};
 
 detect_t GetDetectHistory(uint8_t position);
 bool CheckStateInDetectHistory(detect_t detect_val);
 
 uint16_t readADCmV(adc_channel_t channel);
-void WriteTotalRuntimeCounterToEEPROM(uint8_t starting_addr);
+void Write32BitUintVariableToEEPROM(uint8_t starting_addr, uint32_t variable_to_write);
+uint32_t Read32BitUintVariableFromEEPROM(uint8_t starting_addr);
+void Write16BitUintVariableToEEPROM(uint8_t starting_addr, uint16_t variable_to_write);
+uint16_t Read16BitUintVariableFromEEPROM(uint8_t starting_addr);
 void ClearI2CBus(void);
 
 

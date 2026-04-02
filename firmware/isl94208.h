@@ -1,5 +1,5 @@
 /*
-* FW-Dyson-BMS	-	(unofficial) Firmware Upgrade for Dyson BMS - V6/V7 Vacuums
+* FU-Dyson-BMS	-	(unofficial) Firmware Upgrade for Dyson BMS - V6/V7 Vacuums
 * Copyright (C) 2022 tinfever
 * 
 * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version.
@@ -36,7 +36,7 @@ uint8_t ISL_RegData[__ISL_NUMBER_OF_REG] = {0};
 
 i2c_result_t I2C_ERROR_FLAGS = 0;
 
-uint16_t CellVoltages[7] = {0}; //Array for cell voltages. We'll just ignore index 0 and use indexes 1-6 for cells 1-6
+volatile uint16_t CellVoltages[7] = {0}; //Array for cell voltages. We'll just ignore index 0 and use indexes 1-6 for cells 1-6
 
 #ifdef ENABLE_CELL_VOLTAGE_ROLLING_AVERAGE
 uint16_t CellVoltageHistory[CELLVOLTAGE_AVERAGE_WINDOW_SIZE][7] = {0};

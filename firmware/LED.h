@@ -1,5 +1,5 @@
 /*
-* FW-Dyson-BMS	-	(unofficial) Firmware Upgrade for Dyson BMS - V6/V7 Vacuums
+* FU-Dyson-BMS	-	(unofficial) Firmware Upgrade for Dyson BMS - V6/V7 Vacuums
 * Copyright (C) 2022 tinfever
 * 
 * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version.
@@ -17,9 +17,9 @@
 #define	LED_BLINK_PATTERN_H
 
 
-void ledBlinkpattern (uint8_t num_blinks, uint8_t led_color_rgb, uint16_t blink_on_time_ms, uint16_t blink_off_time_ms, uint16_t starting_blank_time_ms, uint16_t ending_blank_time_ms, int8_t pwm_fade_slope);
+void ledBlinkpattern (uint8_t num_blinks, uint8_t led_color_rgb, uint16_t blink_on_time_ms, uint16_t blink_off_time_ms, uint16_t starting_blank_time_ms, uint16_t ending_blank_time_ms);
 void resetLEDBlinkPattern (void);
-void Set_LED_RGB(uint8_t RGB_en, uint16_t PWM_val);
+void Set_LED_RGB(uint8_t RGB_en);
 bool cellDeltaLEDIndicator (void);
 bool cellVoltageLEDIndicator (void);
 

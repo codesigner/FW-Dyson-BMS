@@ -1,5 +1,5 @@
 /*
-* FW-Dyson-BMS	-	(unofficial) Firmware Upgrade for Dyson BMS - V6/V7 Vacuums
+* FU-Dyson-BMS	-	(unofficial) Firmware Upgrade for Dyson BMS - V6/V7 Vacuums
 * Copyright (C) 2022 tinfever
 * 
 * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version.
@@ -30,9 +30,9 @@ void ISL_Init(void){
     /* 0 = Auto OC discharge control enabled
      00 =  100mV OC threshold / 2mOhm shunt = 50A OC trip. Can't set it any lower, even though PCB fuse is 30A. V7 Motorhead vacuum consumes ~3.6A in normal mode or ~17A in max power mode.
      0 = Auto SC discharge control enabled
-     01 = 2mOhm shunt @ 350mV SC threshold = 175A short circuit trip. SC trips were occuring at 100A setting. Current probe measured ~120A peaks at startup
+     10 = 2mOhm shunt @ 650mV SC threshold = 325A short circuit trip. SC trips were occuring at 100A setting. Current probe measured ~120A peaks at startup, old setting of 350mV was marginal. Would trip with new cells on V8 (low setting)
      00 = Overcurrent timeout 160ms or 2.5ms if discharge time divider set. 2.5ms selected. Can't set any lower.*/
-    ISL_Write_Register(DischargeSet, 0b00000100);
+    ISL_Write_Register(DischargeSet, 0b00001000);
     
     /* 0 = Auto OC charge control enabled
      10 = 140mV Charge OC threshold @ 100mOhm shunt = 1.4A limit. Ran in to overcurrent charging trips using 600mA Dyson wall adapter with 1A limit set. Set here to 1.4A to match how the original BMS behaved.
@@ -98,7 +98,7 @@ uint8_t ISL_GetSpecificBits_cached(const isl_locate_t params[3]){     //Can be u
 uint16_t ISL_GetAnalogOutmV(isl_analogout_t value){
     DAC_SetOutput(0);   //Make sure DAC is set to 0V
     ADC_SelectChannel(ADC_PIC_DAC); //Connect ADC to 0V to empty internal ADC sample/hold capacitor
-    __delay_us(1);  //Wait a little bit
+    __delay_us(1);  //Wait a little bit 1µs
     ADC_SelectChannel(ADC_ISL_OUT); //Connect ADC to analog out of ISL94208
     ISL_SetSpecificBits(ISL.ANALOG_OUT_SELECT_4bits, value);    //Set the ISL to output desired signal on analog out
     __delay_us(100); //ISL94208 has maximum analog output stabilization time of 0.1ms = 100us
@@ -113,12 +113,12 @@ void ISL_ReadAllCellVoltages(void){
     #ifdef ENABLE_CELL_VOLTAGE_ROLLING_AVERAGE
     static uint8_t num_iterations = 1;
     
-    CellVoltageHistory[OldestVoltageIndex][1] = ISL_GetAnalogOutmV(AO_VCELL1)*2; //Cell voltages have to be multiplied by two since ISL scales them down by two.
-    CellVoltageHistory[OldestVoltageIndex][2] = ISL_GetAnalogOutmV(AO_VCELL2)*2;
-    CellVoltageHistory[OldestVoltageIndex][3] = ISL_GetAnalogOutmV(AO_VCELL3)*2;
-    CellVoltageHistory[OldestVoltageIndex][4] = ISL_GetAnalogOutmV(AO_VCELL4)*2;
-    CellVoltageHistory[OldestVoltageIndex][5] = ISL_GetAnalogOutmV(AO_VCELL5)*2;
-    CellVoltageHistory[OldestVoltageIndex][6] = ISL_GetAnalogOutmV(AO_VCELL6)*2;
+    CellVoltageHistory[OldestVoltageIndex][1] = ISL_GetAnalogOutmV(AO_VCELL1)*2 + cell_offset_voltage_1; //Cell voltages have to be multiplied by two since ISL scales them down by two.
+    CellVoltageHistory[OldestVoltageIndex][2] = ISL_GetAnalogOutmV(AO_VCELL2)*2 + cell_offset_voltage_2;
+    CellVoltageHistory[OldestVoltageIndex][3] = ISL_GetAnalogOutmV(AO_VCELL3)*2 + cell_offset_voltage_3;
+    CellVoltageHistory[OldestVoltageIndex][4] = ISL_GetAnalogOutmV(AO_VCELL4)*2 + cell_offset_voltage_4;
+    CellVoltageHistory[OldestVoltageIndex][5] = ISL_GetAnalogOutmV(AO_VCELL5)*2 + cell_offset_voltage_5;
+    CellVoltageHistory[OldestVoltageIndex][6] = ISL_GetAnalogOutmV(AO_VCELL6)*2 + cell_offset_voltage_6;
     
     for (uint8_t cell = 1; cell <= 6; cell++){
         uint16_t sum = 0;

@@ -1,5 +1,5 @@
 /*
-* FW-Dyson-BMS	-	(unofficial) Firmware Upgrade for Dyson BMS - V6/V7 Vacuums
+* FU-Dyson-BMS	-	(unofficial) Firmware Upgrade for Dyson BMS - V6/V7 Vacuums
 * Copyright (C) 2022 tinfever
 * 
 * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version.
@@ -26,9 +26,11 @@ const uint8_t MAX_DISCHARGE_TEMP_C = 60;        //Celsius. 70C max per LG 18650 
 const uint8_t MIN_TEMP_C = 7; //Celsius. Charging and discharging will not work below this temperature. 7 degrees C is the lowest value in SV11 thermistor LUT. Must be > HYSTERESIS_TEMP_C to avoid potential overflow issues in getThermistorTemp.
 const uint16_t MAX_DISCHARGE_CURRENT_mA = 30000;        //Current limit for the PIC measurement of current through the output shunt. (DISCHARGE_OC_SHUNT_PICREAD)
 const uint16_t MIN_DISCHARGE_CELL_VOLTAGE_mV = 3000;    //The output will be disabled when the min cell voltage goes below this value. full_discharge_flag will be set.
-const uint16_t MAX_CHARGE_CELL_VOLTAGE_mV = 4200;       //Charging will stop when max cell voltage goes above this value.
-const uint16_t PACK_CHARGE_NOT_COMPLETE_THRESH_mV = 4100;   //If the max cell voltage goes under this threshold while the charger is connected but idle, the charge_complete_flag will be cleared and charging will restart.
-
+const uint16_t CRITICAL_MIN_CELL_VOLTAGE_mV = 2000;   // no charging if one cell is below.
+const uint16_t CELL_CUTOUT_VOLTAGE_DISCHARGE_mV = 2500; // no no cell is allowed to go below while under load
+const uint16_t MAX_CHARGE_CELL_VOLTAGE_mV = 4000;       //Charging will stop when max cell voltage goes above this value.
+const uint16_t PACK_CHARGE_NOT_COMPLETE_THRESH_mV = 3900;   //If the max cell voltage goes under this threshold while the charger is connected but idle, the charge_complete_flag will be cleared and charging will restart.
+const uint8_t PACK_CHARGE_MAX_NUM_OF_CHARGE_WAIT_REPEATS = 20; //Limit the Number of WaitCharge -> Charge repetations
 
 
 /* Comment this line out to have the pack always stay awake while the charger is connected.
@@ -44,8 +46,8 @@ const uint16_t PACK_CHARGE_NOT_COMPLETE_THRESH_mV = 4100;   //If the max cell vo
 
 
 
-#define FIRMWARE_VERSION 1;
-#define ASCII_FIRMWARE_VERSION 0x31;      //ASCII '1' = 0x31. This must be manually determined so the EEPROM section is human readable.
+#define FIRMWARE_VERSION 2;
+#define ASCII_FIRMWARE_VERSION 0x38;      //ASCII '1' = 0x31. This must be manually determined so the EEPROM section is human readable.
 
 //Uncomment these lines while in debug mode to disable certain temperature checks for testing.
 //#ifdef __DEBUG  //Make sure these only work in debug mode
@@ -55,7 +57,7 @@ const uint16_t PACK_CHARGE_NOT_COMPLETE_THRESH_mV = 4100;   //If the max cell vo
 //#endif
 
 //EEPROM Formatting Parameters
-#define EEPROM_START_OF_EVENT_LOGS_ADDR 0x20
+#define EEPROM_START_OF_EVENT_LOGS_ADDR 0x50
 const uint8_t EEPROM_NEXT_BYTE_AVAIL_STORAGE_ADDR = 0x19;
 const uint8_t EEPROM_RUNTIME_TOTAL_STARTING_ADDR = 0x1C;    //32-bit runtime counter to be held in 0x1C, 0x1D, 0x1E, 0x1F
 
@@ -86,7 +88,7 @@ const uint8_t EEPROM_RUNTIME_TOTAL_STARTING_ADDR = 0x1C;    //32-bit runtime cou
 const uint16_t VREF_VOLTAGE_mV = 2500;
 
 const uint16_t DETECT_CHARGER_THRESH_mV = 1500;
-const uint16_t DETECT_TRIGGER_THRESH_mV = 400;
+const uint16_t DETECT_TRIGGER_THRESH_mV = 200;
 
 const uint8_t HYSTERESIS_TEMP_C = 3;
 
@@ -119,7 +121,7 @@ const uint8_t NUM_OF_LED_CODES_AFTER_FAULT_CLEAR = 3;
 #define ENABLE_CELL_VOLTAGE_ROLLING_AVERAGE
 
 /* Number of samples to include in the cell voltage rolling averaging*/
-#define CELLVOLTAGE_AVERAGE_WINDOW_SIZE 4
+#define CELLVOLTAGE_AVERAGE_WINDOW_SIZE 15 // max. 15 otherwise risk of overflow and wrong voltage readings
 
 const uint8_t CRITICAL_I2C_ERROR_THRESH = 2;    //If there are 2 consecutive I2C error results, even after attempting to recover, set flag for critical I2C error, show blink code, and then RESET.
 

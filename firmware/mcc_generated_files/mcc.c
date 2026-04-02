@@ -55,7 +55,6 @@ void SYSTEM_Initialize(void)
     WDT_Initialize();
     DAC_Initialize();
     ADC_Initialize();
-    EPWM1_Initialize();
     TMR4_Initialize();
     TMR2_Initialize();
 }

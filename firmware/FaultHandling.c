@@ -1,5 +1,5 @@
 /*
-* FW-Dyson-BMS	-	(unofficial) Firmware Upgrade for Dyson BMS - V6/V7 Vacuums
+* FU-Dyson-BMS	-	(unofficial) Firmware Upgrade for Dyson BMS - V6/V7 Vacuums
 * Copyright (C) 2022 tinfever
 * 
 * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version.
@@ -35,7 +35,9 @@ bool safetyChecks (void){
 }
 
 bool minCellOK(void){
-    return (cellstats.mincell_mV > MIN_DISCHARGE_CELL_VOLTAGE_mV);
+    uint16_t dynamic_offset_mV_load = 0;
+    dynamic_offset_mV_load = MIN_DISCHARGE_CELL_VOLTAGE_mV - ((mincell_internal_resistence_last_charge_uOhms / 100) * discharge_current_mA) / 10000; // to avoid overflow, reducec accuracy by x100
+    return (cellstats.mincell_mV > dynamic_offset_mV_load && cellstats.mincell_mV > CELL_CUTOUT_VOLTAGE_DISCHARGE_mV);
 }
 
 bool maxCellOK(void){
