@@ -17,11 +17,10 @@
 #define	LED_BLINK_PATTERN_H
 
 
-void ledBlinkpattern (uint8_t num_blinks, uint8_t led_color_rgb, uint16_t blink_on_time_ms, uint16_t blink_off_time_ms, uint16_t starting_blank_time_ms, uint16_t ending_blank_time_ms);
+void ledBlinkpattern (uint8_t num_blinks, uint8_t led_color_rbbb, uint16_t blink_on_time_ms, uint16_t blink_off_time_ms, uint16_t starting_blank_time_ms, uint16_t ending_blank_time_ms);
 void resetLEDBlinkPattern (void);
-void Set_LED_RGB(uint8_t RGB_en);
+void Set_LED_RBBB(uint8_t RBBB_en);
 bool cellDeltaLEDIndicator (void);
-bool cellVoltageLEDIndicator (void);
 
 
 

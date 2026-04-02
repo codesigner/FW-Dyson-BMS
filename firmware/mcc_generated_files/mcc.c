@@ -76,7 +76,7 @@ void OSCILLATOR_Initialize(void)
 void WDT_Initialize(void)
 {
     // WDTPS 1:16384; SWDTEN OFF; 
-    WDTCON = 0x12;
+    WDTCON = 0b00010110;
 }
 
 /**

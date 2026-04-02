@@ -58,13 +58,13 @@ void PIN_MANAGER_Initialize(void)
     LATx registers
     */
     LATA = 0b11000000;
-    LATB = 0b00001000;
+    LATB = 0b00001001;
 
     /**
     TRISx registers
     */
     TRISA = 0b00111111;
-    TRISB = 0b11110111;
+    TRISB = 0b11110110;
 
     /**
     ANSELx registers
