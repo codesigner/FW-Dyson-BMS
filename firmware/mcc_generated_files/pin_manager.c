@@ -57,34 +57,34 @@ void PIN_MANAGER_Initialize(void)
     /**
     LATx registers
     */
-    LATA = 0xC0;
-    LATB = 0x08;
+    LATA = 0b11000000;
+    LATB = 0b00001000;
 
     /**
     TRISx registers
     */
-    TRISA = 0x3F;
-    TRISB = 0xF7;
+    TRISA = 0b00111111;
+    TRISB = 0b11110111;
 
     /**
     ANSELx registers
     */
-    ANSELB = 0xF6;
-    ANSELA = 0x1F;
+    ANSELA = 0b00011111;
+    ANSELB = 0b11110110;
 
     /**
     WPUx registers
     */
-    WPUB = 0x00;
-    WPUA = 0x00;
+    WPUA = 0b00000000;
+    WPUB = 0b00000000;
     OPTION_REGbits.nWPUEN = 1;
 
 
     /**
     APFCONx registers
     */
-    APFCON0 = 0x0E;
-    APFCON1 = 0x00;
+    APFCON0 = 0b00001110;
+    APFCON1 = 0b00000000;
 
 
 
